@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const Counter = require('../models/CounterModel');
+const Inventaris = require('../models/InventarisModel');
 const PesananPrint = require('../models/PesananPrintModel');
 const TarifPrint = require('../models/TarifPrintModel');
 const User = require('../models/userModel');
@@ -180,8 +181,22 @@ test('customer order list is scoped to the authenticated account', async (t) => 
 });
 
 test('payment confirmation does not start work and production advances through three ordered states', async (t) => {
-  const originalFindById = PesananPrint.findById;
-  t.after(() => { PesananPrint.findById = originalFindById; });
+  const originals = {
+    findById: PesananPrint.findById,
+    findOneAndUpdate: PesananPrint.findOneAndUpdate,
+    updateOne: PesananPrint.updateOne,
+    getTariff: TarifPrint.getOrCreateDefault,
+    findInventory: Inventaris.find,
+    updateInventory: Inventaris.updateOne,
+  };
+  t.after(() => {
+    PesananPrint.findById = originals.findById;
+    PesananPrint.findOneAndUpdate = originals.findOneAndUpdate;
+    PesananPrint.updateOne = originals.updateOne;
+    TarifPrint.getOrCreateDefault = originals.getTariff;
+    Inventaris.find = originals.findInventory;
+    Inventaris.updateOne = originals.updateInventory;
+  });
 
   const order = {
     status: 'menunggu_verifikasi',
@@ -197,6 +212,14 @@ test('payment confirmation does not start work and production advances through t
     },
   };
   PesananPrint.findById = async () => order;
+  PesananPrint.findOneAndUpdate = async (_filter, update) => {
+    Object.assign(order, update.$set);
+    return order;
+  };
+  PesananPrint.updateOne = async () => ({ matchedCount: 1 });
+  TarifPrint.getOrCreateDefault = async () => ({ layanan: [] });
+  Inventaris.find = async () => [];
+  Inventaris.updateOne = async () => ({ matchedCount: 1 });
 
   await assert.rejects(
     pesananAdminController.updateStatus({ params: { id: 'order-1' }, body: { status: 'sedang_dikerjakan' } }, { json() {} }),

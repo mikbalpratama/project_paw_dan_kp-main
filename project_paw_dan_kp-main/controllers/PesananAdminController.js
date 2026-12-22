@@ -1,7 +1,9 @@
 const fs = require('node:fs');
 const PesananPrint = require('../models/PesananPrintModel');
 const TarifPrint = require('../models/TarifPrintModel');
+const Inventaris = require('../models/InventarisModel');
 const { errorHttp } = require('../middlewares/errorHandler');
+const { calculateStockUsage } = require('../services/PenguranganStokService');
 const {
   buatKodePesanan,
   formatPesanan,
@@ -102,6 +104,97 @@ exports.updateStatus = async (req, res) => {
   } else if (statusSaatIni !== 'sedang_dikerjakan') {
     throw errorHttp(409, 'Pesanan harus berstatus sedang dikerjakan sebelum ditandai selesai');
   }
+
+  if (req.body.status === 'selesai') {
+    if (pesanan.status_pengurangan_stok === 'diproses') {
+      throw errorHttp(409, 'Pengurangan stok pesanan ini sedang diproses; periksa stok sebelum mencoba lagi');
+    }
+
+    const claimedOrder = await PesananPrint.findOneAndUpdate(
+      {
+        _id: pesanan._id,
+        status: { $in: ['sedang_dikerjakan', 'diproses'] },
+        status_pengurangan_stok: { $nin: ['diproses', 'selesai'] },
+      },
+      { $set: { status_pengurangan_stok: 'diproses' } },
+      { new: true },
+    );
+    if (!claimedOrder) {
+      throw errorHttp(409, 'Pengurangan stok pesanan ini sedang diproses atau sudah dilakukan');
+    }
+
+    let pengurangan = [];
+    let peringatan = [];
+    const applied = [];
+
+    try {
+      const items = await Inventaris.find({ kategori: 'bahan_cetak' });
+      const tariff = await TarifPrint.getOrCreateDefault();
+      ({ pengurangan, peringatan } = calculateStockUsage(claimedOrder, items, tariff.layanan));
+      for (const item of pengurangan) {
+        const result = await Inventaris.updateOne(
+          { _id: item.inventaris_id },
+          { $inc: { jumlah: -item.jumlah } },
+        );
+        if (result.matchedCount !== 1) {
+          throw errorHttp(409, `Barang stok "${item.nama}" tidak ditemukan saat pengurangan`);
+        }
+        applied.push(item);
+      }
+
+      claimedOrder.status = 'selesai';
+      claimedOrder.status_pengurangan_stok = 'selesai';
+      await claimedOrder.save();
+    } catch (error) {
+      const rollbackErrors = [];
+      for (const item of applied.reverse()) {
+        try {
+          const result = await Inventaris.updateOne(
+            { _id: item.inventaris_id },
+            { $inc: { jumlah: item.jumlah } },
+          );
+          if (result.matchedCount !== 1) {
+            throw new Error(`Barang stok "${item.nama}" tidak ditemukan saat pemulihan`);
+          }
+        } catch (rollbackError) {
+          rollbackErrors.push(rollbackError);
+        }
+      }
+
+      if (rollbackErrors.length === 0) {
+        try {
+          const reset = await PesananPrint.updateOne(
+            {
+              _id: pesanan._id,
+              status_pengurangan_stok: { $in: ['diproses', 'selesai'] },
+            },
+            {
+              $set: { status: 'sedang_dikerjakan' },
+              $unset: { status_pengurangan_stok: 1 },
+            },
+          );
+          if (reset.matchedCount !== 1) {
+            throw new Error('Status pesanan tidak dapat dipulihkan setelah pengurangan stok gagal');
+          }
+        } catch (resetError) {
+          rollbackErrors.push(resetError);
+        }
+      }
+
+      if (rollbackErrors.length) {
+        throw new AggregateError([error, ...rollbackErrors], 'Pengurangan stok gagal dan pemulihan otomatis tidak lengkap');
+      }
+      throw error;
+    }
+
+    res.json({
+      ...formatPesanan(claimedOrder),
+      pengurangan_stok: pengurangan,
+      peringatan_stok: peringatan,
+    });
+    return;
+  }
+
   pesanan.status = req.body.status;
   await pesanan.save();
   res.json(formatPesanan(pesanan));

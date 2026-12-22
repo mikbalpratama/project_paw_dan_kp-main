@@ -159,6 +159,7 @@ const lokasiFileSimpan = (key) => {
 
 function formatPesanan(pesanan) {
   const data = pesanan.toObject ? pesanan.toObject() : pesanan;
+  delete data.status_pengurangan_stok;
   if (data.status === 'diproses') data.status = 'sedang_dikerjakan';
   else if (['diterima', 'menunggu_pembayaran', 'menunggu_verifikasi', 'ditolak'].includes(data.status)
     || !data.status) data.status = 'belum_dikerjakan';

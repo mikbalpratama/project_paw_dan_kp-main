@@ -36,6 +36,19 @@ const TITLES = {
   offline: ['Pesanan langsung.', 'Catat pesanan walk-in tanpa membuat akun pelanggan.'],
 }
 
+function orderUpdateNotice(order, result) {
+  let notice = `Pesanan ${order.kode_pesanan} berhasil diperbarui.`
+  if (!Array.isArray(result?.pengurangan_stok)) return notice
+
+  notice += result.pengurangan_stok.length
+    ? ` Stok berkurang: ${result.pengurangan_stok.map((item) => `${item.nama} ${item.jumlah} ${item.satuan}`).join(', ')}.`
+    : ' Tidak ada item stok yang dikurangi.'
+  if (result.peringatan_stok?.length) {
+    notice += ` Catatan: ${result.peringatan_stok.join(' ')}`
+  }
+  return notice
+}
+
 function OrderQueue({ orders, tariff, token, isOwner, onUpdate, onDelete, onEdit, onWork }) {
   const [query, setQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState('semua')
@@ -102,14 +115,14 @@ export default function AdminPortal({ token, user, onLogout }) {
   const updateOrder = async (order, decision) => {
     try {
       const paymentDecision = decision === 'konfirmasi' || decision === 'tolak'
-      await apiRequest(paymentDecision
+      const result = await apiRequest(paymentDecision
         ? `/pesanan-print/${order._id}/pembayaran`
         : `/pesanan-print/${order._id}/status`, {
         method: 'PUT',
         body: paymentDecision ? { keputusan: decision } : { status: decision },
         token,
       })
-      setNotice(`Pesanan ${order.kode_pesanan} berhasil diperbarui.`)
+      setNotice(orderUpdateNotice(order, result))
       await refresh()
     } catch (requestError) {
       setError(requestError.message)
@@ -118,27 +131,28 @@ export default function AdminPortal({ token, user, onLogout }) {
 
   const updateStaffOrder = async (order, decision, type = 'status') => {
     try {
+      let result
       if (type === 'payment') {
-        await apiRequest(`/pesanan-print/${order._id}/pembayaran`, {
+        result = await apiRequest(`/pesanan-print/${order._id}/pembayaran`, {
           method: 'PUT',
           body: { keputusan: decision },
           token,
         })
         if (decision === 'konfirmasi' && order.status === 'belum_dikerjakan') {
-          await apiRequest(`/pesanan-print/${order._id}/status`, {
+          result = await apiRequest(`/pesanan-print/${order._id}/status`, {
             method: 'PUT',
             body: { status: 'sedang_dikerjakan' },
             token,
           })
         }
       } else {
-        await apiRequest(`/pesanan-print/${order._id}/status`, {
+        result = await apiRequest(`/pesanan-print/${order._id}/status`, {
           method: 'PUT',
           body: { status: decision },
           token,
         })
       }
-      setNotice(`Pesanan ${order.kode_pesanan} berhasil diperbarui.`)
+      setNotice(orderUpdateNotice(order, result))
       await refresh()
     } catch (requestError) {
       setError(requestError.message)

@@ -75,6 +75,7 @@ const pesananPrintSchema = new mongoose.Schema({
   },
   bukti_pembayaran: { type: fileSchema, default: undefined },
   status: { type: String, enum: statusPesanan, default: 'belum_dikerjakan' },
+  status_pengurangan_stok: { type: String, enum: ['diproses', 'selesai'], default: undefined },
 }, { timestamps: true });
 
 module.exports = mongoose.model('PesananPrint', pesananPrintSchema);
